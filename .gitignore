@@ -1,0 +1,6 @@
+node_modules
+dist/
+ledgerline-source/node_modules
+ledgerline-source/dist/
+.DS_Store
+public/ledgerline/
