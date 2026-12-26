@@ -1061,6 +1061,12 @@ tbody tr.is-clickable:hover {
   animation: fade 0.15s ease;
 }
 
+.demo-backdrop { align-items: center; justify-content: center; padding: 20px; z-index: 100; }
+.modal.demo-intro { width: min(480px, 100%); height: auto; max-height: 90vh; border: 0; border-radius: 20px; overflow: hidden; }
+.demo-intro .modal-head h2 { font-size: 2rem; }
+.demo-intro .modal-body { display: block; line-height: 1.6; font-size: 1rem; }
+.demo-intro .modal-foot { justify-content: flex-end; }
+
 @keyframes fade {
   from {
     opacity: 0;

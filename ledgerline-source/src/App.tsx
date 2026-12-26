@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Receipt } from './lib/types';
-import { clearReceipts, download, loadReceipts, saveReceipts, toCsv } from './lib/storage';
+import { loadReceipts, saveReceipts } from './lib/storage';
 import { ScanView } from './views/ScanView';
 import { AnalyticsView } from './views/AnalyticsView';
-import { ReceiptsView } from './views/ReceiptsView';
-import { ChartIcon, DownloadIcon, ListIcon, ScanIcon } from './components/icons';
+import { ChartIcon, ScanIcon } from './components/icons';
 import { num, usdCompact } from './lib/format';
+import { DEMO_TOTAL_LIMIT, DEMO_UPLOAD_LIMIT, loadDemoQuota, reserveDemo } from './lib/demoQuota';
 
-type View = 'analytics' | 'scan' | 'receipts';
+type View = 'analytics' | 'scan';
 
 const VIEW_META: Record<View, { eyebrow: string; title: string }> = {
   analytics: {
@@ -18,13 +18,17 @@ const VIEW_META: Record<View, { eyebrow: string; title: string }> = {
     eyebrow: 'Receipt capture',
     title: 'Scan receipts into the ledger',
   },
-  receipts: {
-    eyebrow: 'The ledger',
-    title: 'Every receipt, one line each',
-  },
 };
 
 export default function App() {
+  const [introOpen, setIntroOpen] = useState(true);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [quota, setQuota] = useState(loadDemoQuota);
+  const quotaRef = useRef(quota);
+  const reserve = (requested: number, upload: boolean) => {
+    const result = reserveDemo(quotaRef.current, requested, upload);
+    quotaRef.current = result.next; setQuota(result.next); return result.allowed;
+  };
   const [receipts, setReceipts] = useState<Receipt[]>(() => loadReceipts());
   const [view, setView] = useState<View>('scan');
   const [notice, setNotice] = useState<string | null>(null);
@@ -46,22 +50,11 @@ export default function App() {
 
   const addReceipt = (receipt: Receipt) => setReceipts((current) => [receipt, ...current]);
 
-  const updateReceipt = (receipt: Receipt) =>
-    setReceipts((current) => current.map((item) => (item.id === receipt.id ? receipt : item)));
-
-  const deleteReceipt = (id: string) =>
-    setReceipts((current) => current.filter((item) => item.id !== id));
-
-  const deleteAll = () => {
-    clearReceipts();
-    setReceipts([]);
-    setNotice('All receipts cleared from this browser.');
-  };
-
   const meta = VIEW_META[view];
 
   return (
     <div className="shell">
+      {introOpen && <div className="modal-backdrop demo-backdrop"><div className="modal demo-intro" role="dialog" aria-modal="true" aria-labelledby="demo-title" aria-describedby="demo-description"><div className="modal-head"><div><p className="eyebrow">Portfolio preview</p><h2 id="demo-title">THIS IS A DEMO</h2></div></div><div className="modal-body"><p id="demo-description">Try up to 10 scans, including the example, with no more than 5 uploaded photos. Every submitted image counts, including failed and duplicate scans. Review results and use Show stats to explore them. Your receipts stay in this browser.</p></div><div className="modal-foot"><button className="btn btn-primary" autoFocus onClick={() => setIntroOpen(false)}>Start demo</button></div></div></div>}
       <aside className="rail">
         <div className="brand">
           <span className="brand-mark">L</span>
@@ -75,11 +68,12 @@ export default function App() {
           <p className="nav-label">Workspace</p>
           <button
             className={`nav-item${view === 'analytics' ? ' is-active' : ''}`}
+            disabled={scanBusy}
             onClick={() => setView('analytics')}
             aria-current={view === 'analytics'}
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <ChartIcon /> Analytics
+              <ChartIcon /> Show stats
             </span>
           </button>
           <button
@@ -91,15 +85,6 @@ export default function App() {
               <ScanIcon /> Scan receipts
             </span>
             {receipts.length > 0 ? <span className="count">{receipts.length}</span> : null}
-          </button>
-          <button
-            className={`nav-item${view === 'receipts' ? ' is-active' : ''}`}
-            onClick={() => setView('receipts')}
-            aria-current={view === 'receipts'}
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <ListIcon /> Receipts
-            </span>
           </button>
         </nav>
 
@@ -119,7 +104,7 @@ export default function App() {
               <dd>{usdCompact(revenue)}</dd>
             </div>
           </dl>
-          <p>Saved in this browser only — export a CSV for a copy.</p>
+          <p>Demo · {quota.total}/{DEMO_TOTAL_LIMIT} scans · {quota.uploads}/{DEMO_UPLOAD_LIMIT} uploads. Saved in this browser only.</p>
         </div>
       </aside>
 
@@ -130,26 +115,13 @@ export default function App() {
             <h1>{meta.title}</h1>
           </div>
           <div className="topbar-actions">
-            <button
-              className="btn"
-              onClick={() =>
-                download(
-                  `ledgerline-${new Date().toISOString().slice(0, 10)}.csv`,
-                  toCsv(receipts),
-                  'text/csv',
-                )
-              }
-              disabled={receipts.length === 0}
-            >
-              <DownloadIcon className="" /> Export CSV
-            </button>
             {view !== 'scan' ? (
               <button className="btn btn-primary" onClick={() => setView('scan')}>
                 <ScanIcon className="" /> Scan receipts
               </button>
             ) : (
-              <button className="btn" onClick={() => setView('analytics')}>
-                <ChartIcon className="" /> View analytics
+              <button className="btn" disabled={scanBusy} onClick={() => setView('analytics')}>
+                <ChartIcon className="" /> Show stats
               </button>
             )}
           </div>
@@ -170,17 +142,7 @@ export default function App() {
           <AnalyticsView receipts={receipts} onGoScan={() => setView('scan')} />
         ) : null}
 
-        {view === 'scan' ? <ScanView receipts={receipts} onAdd={addReceipt} /> : null}
-
-        {view === 'receipts' ? (
-          <ReceiptsView
-            receipts={receipts}
-            onAdd={addReceipt}
-            onUpdate={updateReceipt}
-            onDelete={deleteReceipt}
-            onDeleteAll={deleteAll}
-          />
-        ) : null}
+        {view === 'scan' ? <ScanView receipts={receipts} onAdd={addReceipt} quota={quota} reserve={reserve} onShowStats={() => setView('analytics')} onBusyChange={setScanBusy} /> : null}
       </main>
     </div>
   );

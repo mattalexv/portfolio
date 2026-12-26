@@ -5,6 +5,7 @@ import type { ParsedReceipt, Receipt } from '../lib/types';
 import { emptyReceipt, uid } from '../lib/types';
 import { CameraIcon, UploadIcon } from '../components/icons';
 import { ReceiptEditor, type ReceiptDraft } from '../components/ReceiptEditor';
+import { DEMO_TOTAL_LIMIT, DEMO_UPLOAD_LIMIT, type DemoQuota } from '../lib/demoQuota';
 
 type JobStatus = 'queued' | 'running' | 'ready' | 'saved' | 'duplicate' | 'error';
 
@@ -38,9 +39,17 @@ const formatSize = (bytes: number) =>
 export function ScanView({
   receipts,
   onAdd,
+  quota,
+  reserve,
+  onShowStats,
+  onBusyChange,
 }: {
   receipts: Receipt[];
   onAdd: (receipt: Receipt) => void;
+  quota: DemoQuota;
+  reserve: (requested: number, upload: boolean) => number;
+  onShowStats: () => void;
+  onBusyChange: (busy: boolean) => void;
 }) {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dragging, setDragging] = useState(false);
@@ -133,7 +142,7 @@ export function ScanView({
   }, [processJob]);
 
   const addFiles = useCallback(
-    (files: FileList | File[]) => {
+    (files: FileList | File[], upload = true) => {
       const images = Array.from(files).filter(
         (file) => file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp)$/i.test(file.name),
       );
@@ -141,8 +150,10 @@ export function ScanView({
         setNotice('Those files are not images. Add JPG, PNG or WebP photos and scans.');
         return;
       }
-      setNotice(null);
-      const fresh: Job[] = images.map((file) => ({
+      const allowed = reserve(images.length, upload);
+      if (!allowed) { setNotice(upload && quota.uploads >= DEMO_UPLOAD_LIMIT ? 'Upload limit reached. You can still use the example until the total scan limit is reached.' : 'Demo limit reached. Show stats to see your results.'); return; }
+      setNotice(allowed < images.length ? `Only ${allowed} image(s) fit within the demo limits.` : null);
+      const fresh: Job[] = images.slice(0, allowed).map((file) => ({
         id: uid(),
         file,
         name: file.name || 'receipt photo',
@@ -157,7 +168,7 @@ export function ScanView({
       queueRef.current.push(...fresh);
       void runQueue();
     },
-    [runQueue],
+    [runQueue, reserve, quota.uploads],
   );
 
   const scanExample = () => {
@@ -169,7 +180,7 @@ export function ScanView({
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#111'; ctx.font = '42px monospace';
     ['RECEIPT EXCERPT', '', 'McDonalds', '11/22/2026', '', '1 M Premium Roast    2.39', '  ADD 4 Cream', '  ADD 5 Sugar', '', 'Subtotal             2.39', 'Tax                  0.15', 'Total                2.54'].forEach((line, index) => ctx.fillText(line, 65, 100 + index * 70));
-    canvas.toBlob((blob) => { if (blob) addFiles([new File([blob], 'receipt-example.png', { type: 'image/png' })]); }, 'image/png');
+    canvas.toBlob((blob) => { if (blob) addFiles([new File([blob], 'receipt-example.png', { type: 'image/png' })], false); }, 'image/png');
   };
 
   // Open the editor for the next receipt that finished reading.
@@ -223,6 +234,8 @@ export function ScanView({
     saved: jobs.filter((job) => job.status === 'saved').length,
     flagged: jobs.filter((job) => job.status === 'duplicate' || job.status === 'error').length,
   };
+  const busy = counts.waiting > 0 || counts.ready > 0;
+  useEffect(() => { onBusyChange(busy); return () => onBusyChange(false); }, [busy, onBusyChange]);
 
   const knownCustomers = [...new Set(receipts.map((receipt) => receipt.customer).filter(Boolean))];
   const knownLocations = [...new Set(receipts.map((receipt) => receipt.location))];
@@ -244,21 +257,24 @@ export function ScanView({
           }}
         >
           <UploadIcon />
-          <h2>Drop a stack of receipts</h2>
+          <h2>{quota.total >= DEMO_TOTAL_LIMIT ? 'Demo limit reached' : 'Try the receipt scanner'}</h2>
+          <p role="status"><strong>{quota.total} / {DEMO_TOTAL_LIMIT} scans used · {quota.uploads} / {DEMO_UPLOAD_LIMIT} uploads used</strong></p>
           <p>
             Images are processed in your browser. The scanner downloads OCR software and language data
             from third-party servers when needed; receipt images are not sent to those servers.
           </p>
           <div className="dropzone-actions">
-            <button className="btn btn-primary" onClick={() => fileInput.current?.click()}>
+            <button className="btn btn-primary" disabled={quota.total >= DEMO_TOTAL_LIMIT || quota.uploads >= DEMO_UPLOAD_LIMIT} onClick={() => fileInput.current?.click()}>
               Choose photos
             </button>
-            <button className="btn" onClick={() => cameraInput.current?.click()}>
+            <button className="btn" disabled={quota.total >= DEMO_TOTAL_LIMIT || quota.uploads >= DEMO_UPLOAD_LIMIT} onClick={() => cameraInput.current?.click()}>
               <CameraIcon className="" /> Take a photo
             </button>
-            <button className="btn" onClick={scanExample}>Scan example receipt</button>
+            <button className="btn" disabled={quota.total >= DEMO_TOTAL_LIMIT} onClick={scanExample}>Scan example receipt</button>
+            <button className="btn" disabled={busy} onClick={onShowStats}>Show stats</button>
           </div>
           <p className="note">The example is a privacy-safe transcription of a real receipt; payment and identifying details are omitted.</p>
+          {busy && <p className="note">Finish reviewing the queue to see your stats.</p>}
           <p className="note">JPG, PNG or WebP · long receipts read best photographed flat</p>
           <input
             ref={fileInput}
@@ -404,8 +420,7 @@ export function ScanView({
             </li>
           </ul>
           <p className="note" style={{ marginTop: 12 }}>
-            Receipts stay in this browser. Export a CSV from the receipts page whenever you need a
-            copy.
+            Results are stored in this browser. Scan attempts, including failed and duplicate scans, count toward the demo limit.
           </p>
         </section>
       </div>
